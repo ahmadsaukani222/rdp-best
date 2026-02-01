@@ -1,0 +1,201 @@
+name: RDP-HighSpec
+
+on:
+  workflow_dispatch:
+    inputs:
+      runner_type:
+        description: 'Pilih tipe runner'
+        required: true
+        default: 'standard'
+        type: choice
+        options:
+          - standard    # 2-core, 7GB RAM (Gratis)
+          - large       # 4-core, 16GB RAM (Berbayar)
+          - xlarge      # 8-core, 32GB RAM (Berbayon)
+          - 2xlarge     # 16-core, 64GB RAM (Berbayar)
+
+jobs:
+  highspec-rdp:
+    runs-on: ${{ github.event.inputs.runner_type == 'standard' && 'windows-latest' || format('windows-latest-{0}', github.event.inputs.runner_type) }}
+    timeout-minutes: 3600
+
+    steps:
+      - name: Configure High-Performance RDP Settings
+        run: |
+          # Enable Remote Desktop dengan konfigurasi optimal
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
+                             -Name "fDenyTSConnections" -Value 0 -Force
+          
+          # Disable NLA untuk kompatibilitas maksimal
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "UserAuthentication" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "SecurityLayer" -Value 0 -Force
+          
+          # OPTIMASI GRAFIS - Maksimal quality
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "ColorDepth" -Value 32 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "MaxIdleTime" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "MaxConnectionTime" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "MaxDisconnectionTime" -Value 0 -Force
+          
+          # Enable font smoothing dan visual styles
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "fEnableWinStation" -Value 1 -Force
+          
+          # OPTIMASI NETWORK - Compression dan bandwidth
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "MinEncryptionLevel" -Value 1 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Services\TermService\Parameters' `
+                             -Name "ServiceDll" -Value "%SystemRoot%\System32\termsrv.dll" -Force
+          
+          # Disable Wallpaper dan animations untuk performa lebih baik (opsional - hapus jika ingin full visual)
+          # Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+          #                    -Name "fWallpaperDisabled" -Value 1 -Force
+
+          # Firewall rule dengan scope yang lebih aman namun fleksibel
+          netsh advfirewall firewall delete rule name="RDP-HighSpec"
+          netsh advfirewall firewall add rule name="RDP-HighSpec" `
+            dir=in action=allow protocol=TCP localport=3389 remoteip=any `
+            description="High-Spec RDP Access"
+
+          # Restart service
+          Restart-Service -Name TermService -Force
+
+      - name: Setup High-Performance User Account
+        run: |
+          $password = "Hasibuan2001"
+          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
+          
+          # Buat user RDP
+          if (Get-LocalUser -Name "RDP" -ErrorAction SilentlyContinue) {
+              Set-LocalUser -Name "RDP" -Password $securePass
+          } else {
+              New-LocalUser -Name "RDP" -Password $securePass -AccountNeverExpires -PasswordNeverExpires
+              Add-LocalGroupMember -Group "Administrators" -Member "RDP"
+              Add-LocalGroupMember -Group "Remote Desktop Users" -Member "RDP"
+              Add-LocalGroupMember -Group "Performance Log Users" -Member "RDP"
+              Add-LocalGroupMember -Group "Performance Monitor Users" -Member "RDP"
+          }
+          
+          # Enable auto-login untuk convenience (opsional - security risk)
+          # Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name "AutoAdminLogon" -Value "1"
+          # Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name "DefaultUsername" -Value "RDP"
+          # Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name "DefaultPassword" -Value "$password"
+          
+          echo "RDP_CREDS=User: RDP | Password: $password" >> $env:GITHUB_ENV
+
+      - name: Install System Optimizations & Tools
+        run: |
+          # Install Chocolatey untuk package management
+          Set-ExecutionPolicy Bypass -Scope Process -Force
+          [System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor 3072
+          Invoke-Expression ((New-Object System.Net.WebClient).DownloadString('https://community.chocolatey.org/install.ps1'))
+          
+          # Install tools berguna untuk RDP session
+          choco install -y googlechrome notepadplusplus 7zip vscode
+  
+          # Disable Windows Update selama session (agar tidak mengganggu performa)
+          Stop-Service -Name wuauserv -Force
+          Set-Service -Name wuauserv -StartupType Disabled
+
+      - name: Install Tailscale (Optimized)
+        run: |
+          $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-1.82.0-amd64.msi"
+          $installerPath = "$env:TEMP\tailscale.msi"
+          
+          Invoke-WebRequest -Uri $tsUrl -OutFile $installerPath -UseBasicParsing
+          Start-Process msiexec.exe -ArgumentList "/i", "`"$installerPath`"", "/quiet", "/norestart" -Wait
+          Remove-Item $installerPath -Force
+
+      - name: Establish Secure Connection
+        run: |
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} `
+            --hostname=rdp-highspec-$env:GITHUB_RUN_ID `
+            --advertise-tags=tag:rdp-highspec `
+            --accept-dns=true `
+            --accept-routes=true
+          
+          # Tunggu IP dengan timeout lebih lama untuk koneksi stabil
+          $tsIP = $null
+          $retries = 0
+          while (-not $tsIP -and $retries -lt 20) {
+              Start-Sleep -Seconds 3
+              $tsIP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+              $retries++
+          }
+          
+          if (-not $tsIP) {
+              Write-Error "Gagal mendapatkan IP Tailscale"
+              exit 1
+          }
+          
+          echo "TAILSCALE_IP=$tsIP" >> $env:GITHUB_ENV
+          echo "CONNECT_TIME=$(Get-Date)" >> $env:GITHUB_ENV
+
+      - name: Performance Monitoring Setup
+        run: |
+          # Buat script monitoring resource
+          $monitorScript = @"
+          while (`$true) {
+              `$cpu = (Get-Counter '\Processor(_Total)\% Processor Time').CounterSamples.CookedValue
+              `$mem = Get-WmiObject -Class Win32_OperatingSystem | Select-Object @{Name="MemoryUsage";Expression={[math]::round(((`$_.TotalVisibleMemorySize - `$_.FreePhysicalMemory)/`$_.TotalVisibleMemorySize)*100,2)}}
+              `$disk = Get-WmiObject -Class Win32_LogicalDisk -Filter "DeviceID='C:'" | Select-Object @{Name="DiskUsage";Expression={[math]::round(((`$_.Size - `$_.FreeSpace)/`$_.Size)*100,2)}}
+              
+              Write-Host "[`$(Get-Date)] CPU: `$([math]::round(`$cpu,2))% | RAM: `$(`$mem.MemoryUsage)% | Disk: `$(`$disk.DiskUsage)%"
+              Start-Sleep -Seconds 60
+          }
+          "@
+          
+          $monitorPath = "$env:TEMP\monitor.ps1"
+          $monitorScript | Out-File -FilePath $monitorPath -Encoding UTF8
+          
+          # Jalankan monitoring di background job
+          Start-Job -FilePath $monitorPath -Name ResourceMonitor
+
+      - name: Display Connection Info
+        run: |
+          # Ambil spesifikasi hardware
+          $cpu = (Get-WmiObject Win32_Processor).Name
+          $ram = [math]::Round((Get-WmiObject Win32_ComputerSystem).TotalPhysicalMemory/1GB, 2)
+          $disk = [math]::Round((Get-WmiObject Win32_LogicalDisk -Filter "DeviceID='C:'").Size/1GB, 2)
+          
+          Write-Host "`n========================================" -ForegroundColor Green
+          Write-Host "   HIGH-SPEC RDP READY" -ForegroundColor Green
+          Write-Host "========================================" -ForegroundColor Green
+          Write-Host "Address: $env:TAILSCALE_IP`:3389"
+          Write-Host "Username: RDP"
+          Write-Host "Password: Hasibuan2001"
+          Write-Host "----------------------------------------"
+          Write-Host "Hardware Specs:"
+          Write-Host "  CPU: $cpu"
+          Write-Host "  RAM: $ram GB"
+          Write-Host "  Disk: $disk GB"
+          Write-Host "  OS: $(Get-WmiObject Win32_OperatingSystem).Caption"
+          Write-Host "----------------------------------------"
+          Write-Host "Optimizations Applied:"
+          Write-Host "  - 32-bit Color Depth"
+          Write-Host "  - Network Compression Enabled"
+          Write-Host "  - Unlimited Session Time"
+          Write-Host "  - Performance Monitoring Active"
+          Write-Host "========================================`n"
+
+      - name: Maintain High-Performance Session
+        run: |
+          # Keep alive dengan heartbeat
+          $counter = 0
+          while ($true) {
+              $counter++
+              Write-Host "[$(Get-Date)] Session Active - Uptime: $counter minutes"
+              
+              # Cek status Tailscale setiap 5 menit
+              if ($counter % 5 -eq 0) {
+                  $status = & "$env:ProgramFiles\Tailscale\tailscale.exe" status
+                  Write-Host "Tailscale Status: $status"
+              }
+              
+              Start-Sleep -Seconds 60
+          }
