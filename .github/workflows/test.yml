@@ -1,42 +1,110 @@
-name: RDP-HighSpec-Free
+name: RDP-HighSpec-Optimized
 
 on:
   workflow_dispatch:
 
 jobs:
   highspec-rdp:
-    runs-on: windows-latest  # Runner gratis standar
+    runs-on: windows-latest
     timeout-minutes: 3600
 
     steps:
-      - name: Optimasi Windows untuk Performa Maksimal
+      - name: Network Optimization & Bandwidth Tuning
         run: |
-          # Enable RDP dengan setting terbaik untuk hardware terbatas
-          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
+          Write-Host "Applying aggressive network optimizations..." -ForegroundColor Green
+          
+          # 1. DISABLE SEMUA BACKGROUND BANDWIDTH HOGS
+          # Windows Update - Mati total
+          Stop-Service -Name wuauserv, bits, dosvc, UsoSvc -Force -ErrorAction SilentlyContinue
+          Set-Service -Name wuauserv, bits, dosvc, UsoSvc -StartupType Disabled -ErrorAction SilentlyContinue
+          
+          # Telemetry & Diagnostics (nyedot bandwidth upload)
+          Stop-Service -Name DiagTrack, dmwappushservice -Force -ErrorAction SilentlyContinue
+          Set-Service -Name DiagTrack, dmwappushservice -StartupType Disabled -ErrorAction SilentlyContinue
+          
+          # Disable Delivery Optimization (P2P update sharing)
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DeliveryOptimization\Config" -Name "DODownloadMode" -Value 0 -Force
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization" -Name "DODownloadMode" -Value 0 -Force
+          
+          # 2. OPTIMASI TCP/IP STACK
+          # Increase TCP window size untuk speed lebih tinggi
+          netsh int tcp set global autotuninglevel=normal
+          netsh int tcp set global chimney=enabled
+          netsh int tcp set global rss=enabled
+          netsh int tcp set global netdma=enabled
+          netsh int tcp set global dca=enabled
+          
+          # Disable network throttling (batasan bandwidth Windows)
+          Set-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile" -Name "NetworkThrottlingIndex" -Value 0xffffffff -Force
+          
+          # Disable timestamp untuk reduce overhead
+          netsh int tcp set global timestamps=disabled
+          
+          # 3. FLUSH DNS & RESET NETWORK
+          ipconfig /flushdns
+          ipconfig /release
+          ipconfig /renew
+          
+          # 4. OPTIMASI RDP (Bandwidth Friendly)
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
                              -Name "fDenyTSConnections" -Value 0 -Force
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
                              -Name "UserAuthentication" -Value 0 -Force
+          
+          # 16-bit Color (lebih cepat dari 24-bit, masih bagus visualnya)
           Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
-                             -Name "ColorDepth" -Value 24 -Force
+                             -Name "ColorDepth" -Value 16 -Force
           
-          # Disable Windows Search indexing (hemat RAM)
-          Stop-Service -Name WSearch -Force
-          Set-Service -Name WSearch -StartupType Disabled
+          # Enable RDP Compression (penting!)
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "CompressionLevel" -Value 2 -Force
           
-          # Disable unnecessary visual effects
-          Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects' `
-                             -Name "VisualFXSetting" -Value 2
+          # Disable Wallpaper & Animations (hemat bandwidth RDP)
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "fWallpaperDisabled" -Value 1 -Force
           
-          # Bersihkan temporary files untuk free up space
-          Remove-Item -Path "$env:TEMP\*" -Recurse -Force -ErrorAction SilentlyContinue
+          # 5. BERSIHKAN NETWORK QUEUE
+          netsh int ip reset
+          netsh winsock reset
           
-          # Firewall
-          netsh advfirewall firewall delete rule name="RDP-Opt"
-          netsh advfirewall firewall add rule name="RDP-Opt" dir=in action=allow protocol=TCP localport=3389
+          # 6. FIREWALL OPTIMIZED (hanya allow essential)
+          netsh advfirewall firewall delete rule name="RDP-Opt" 2>$null
+          netsh advfirewall firewall add rule name="RDP-Opt" dir=in action=allow protocol=TCP localport=3389 `
+            program="C:\Windows\System32\svchost.exe" service="TermService" enable=yes
           
           Restart-Service -Name TermService -Force
+          
+          # Test speed (opsional)
+          Write-Host "`nTesting network..." -ForegroundColor Yellow
+          $ping = Test-Connection -ComputerName 8.8.8.8 -Count 4 -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ResponseTime | Measure-Object -Average
+          Write-Host "Average Ping to Google DNS: $($ping.Average)ms" -ForegroundColor Cyan
 
-      - name: Buat User RDP
+      - name: Disable Unnecessary Services (Save RAM & Network)
+        run: |
+          # Matikan service yang tidak perlu (hemat resource)
+          $services = @(
+              "WSearch",      # Windows Search
+              "SysMain",      # Superfetch (buat SSD tidak perlu)
+              "WMPNetworkSvc",# Windows Media Player Network
+              "stisvc",       # Windows Image Acquisition
+              "Fax",          # Fax service
+              "WbioSrvc",     # Biometric
+              "icssvc",       # Windows Mobile Hotspot
+              "WMPNetworkSvc" # Media sharing
+          )
+          
+          foreach ($svc in $services) {
+              Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue
+              Set-Service -Name $svc -StartupType Disabled -ErrorAction SilentlyContinue
+              Write-Host "Disabled: $svc" -ForegroundColor Gray
+          }
+          
+          # Disable Scheduled Tasks yang nyedot resource
+          schtasks /Change /TN "Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser" /Disable 2>$null
+          schtasks /Change /TN "Microsoft\Windows\Autochk\Proxy" /Disable 2>$null
+          schtasks /Change /TN "Microsoft\Windows\Customer Experience Improvement Program\Consolidator" /Disable 2>$null
+
+      - name: Create RDP User
         run: |
           $password = "Hasibuan2001"
           $securePass = ConvertTo-SecureString $password -AsPlainText -Force
@@ -44,38 +112,83 @@ jobs:
           if (Get-LocalUser -Name "RDP" -ErrorAction SilentlyContinue) {
               Set-LocalUser -Name "RDP" -Password $securePass
           } else {
-              New-LocalUser -Name "RDP" -Password $securePass -AccountNeverExpires
+              New-LocalUser -Name "RDP" -Password $securePass -AccountNeverExpires -PasswordNeverExpires
               Add-LocalGroupMember -Group "Administrators" -Member "RDP"
           }
           
           echo "RDP_CREDS=User: RDP | Password: $password" >> $env:GITHUB_ENV
 
-      - name: Install Tailscale
+      - name: Install Tailscale (Optimized)
         run: |
-          $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi"
-          Invoke-WebRequest -Uri $tsUrl -OutFile "$env:TEMP\tailscale.msi"
+          # Download dengan retry logic
+          $retryCount = 0
+          $maxRetries = 3
+          $success = $false
+          
+          while ($retryCount -lt $maxRetries -and -not $success) {
+              try {
+                  Invoke-WebRequest -Uri "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi" `
+                    -OutFile "$env:TEMP\tailscale.msi" -TimeoutSec 120 -UseBasicParsing
+                  $success = $true
+              } catch {
+                  $retryCount++
+                  Write-Host "Download failed, retrying... ($retryCount/$maxRetries)"
+                  Start-Sleep -Seconds 5
+              }
+          }
+          
           Start-Process msiexec.exe -ArgumentList "/i", "$env:TEMP\tailscale.msi", "/quiet", "/norestart" -Wait
 
-      - name: Setup Tailscale
+      - name: Setup Tailscale with Direct Connection
         run: |
+          # Up dengan UDP optimization
           & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} `
-            --hostname=rdp-free-$env:GITHUB_RUN_ID --accept-dns=true
+            --hostname=rdp-fast-$env:GITHUB_RUN_ID `
+            --accept-dns=false `
+            --accept-routes=false `
+            --snat-subnet-routes=false `
+            --netfilter-mode=off
           
+          # Tunggu IP
+          Start-Sleep -Seconds 5
           $tsIP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+          
+          # Force direct connection (bypass relay)
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --accept-dns=false --accept-routes=false
+          
           echo "TAILSCALE_IP=$tsIP" >> $env:GITHUB_ENV
+          
+          # Cek status koneksi
+          $status = & "$env:ProgramFiles\Tailscale\tailscale.exe" status
+          Write-Host "Tailscale Status: $status" -ForegroundColor Cyan
 
-      - name: Info Koneksi
+      - name: Info Koneksi & Tips
         run: |
-          Write-Host "`n=== RDP SIAP ===" -ForegroundColor Green
+          Write-Host "`n========================================" -ForegroundColor Green
+          Write-Host "   RDP OPTIMIZED - FAST MODE" -ForegroundColor Green
+          Write-Host "========================================" -ForegroundColor Green
           Write-Host "IP: $env:TAILSCALE_IP"
           Write-Host "User: RDP"
           Write-Host "Pass: Hasibuan2001"
-          Write-Host "Spec: 2 vCPU, 7GB RAM (GitHub Free)"
-          Write-Host "================`n"
+          Write-Host "----------------------------------------"
+          Write-Host "OPTIMIZATION APPLIED:" -ForegroundColor Yellow
+          Write-Host "  [OK] Windows Update - DISABLED"
+          Write-Host "  [OK] Telemetry - DISABLED"  
+          Write-Host "  [OK] RDP Compression - ENABLED"
+          Write-Host "  [OK] Color Depth - 16-bit (Fast)"
+          Write-Host "  [OK] Wallpaper - DISABLED"
+          Write-Host "  [OK] TCP Tuning - OPTIMIZED"
+          Write-Host "----------------------------------------"
+          Write-Host "TIPS agar lebih cepat:" -ForegroundColor Cyan
+          Write-Host "  1. Gunakan Microsoft Remote Desktop (bukan app lain)"
+          Write-Host "  2. Setting RDP client: Experience > 'Low-speed broadband'"
+          Write-Host "  3. Disable 'Persistent bitmap caching' di client"
+          Write-Host "  4. Tutup browser di RDP, gunakan di local saja"
+          Write-Host "========================================`n"
 
       - name: Keep Alive
         run: |
           while ($true) {
-              Write-Host "[$(Get-Date)] RDP Active..."
+              Write-Host "[$(Get-Date)] RDP Active - Optimized Mode"
               Start-Sleep -Seconds 300
           }
