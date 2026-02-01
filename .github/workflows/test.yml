@@ -1,0 +1,81 @@
+name: RDP-HighSpec-Free
+
+on:
+  workflow_dispatch:
+
+jobs:
+  highspec-rdp:
+    runs-on: windows-latest  # Runner gratis standar
+    timeout-minutes: 3600
+
+    steps:
+      - name: Optimasi Windows untuk Performa Maksimal
+        run: |
+          # Enable RDP dengan setting terbaik untuk hardware terbatas
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
+                             -Name "fDenyTSConnections" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "UserAuthentication" -Value 0 -Force
+          Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' `
+                             -Name "ColorDepth" -Value 24 -Force
+          
+          # Disable Windows Search indexing (hemat RAM)
+          Stop-Service -Name WSearch -Force
+          Set-Service -Name WSearch -StartupType Disabled
+          
+          # Disable unnecessary visual effects
+          Set-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects' `
+                             -Name "VisualFXSetting" -Value 2
+          
+          # Bersihkan temporary files untuk free up space
+          Remove-Item -Path "$env:TEMP\*" -Recurse -Force -ErrorAction SilentlyContinue
+          
+          # Firewall
+          netsh advfirewall firewall delete rule name="RDP-Opt"
+          netsh advfirewall firewall add rule name="RDP-Opt" dir=in action=allow protocol=TCP localport=3389
+          
+          Restart-Service -Name TermService -Force
+
+      - name: Buat User RDP
+        run: |
+          $password = "Hasibuan2001"
+          $securePass = ConvertTo-SecureString $password -AsPlainText -Force
+          
+          if (Get-LocalUser -Name "RDP" -ErrorAction SilentlyContinue) {
+              Set-LocalUser -Name "RDP" -Password $securePass
+          } else {
+              New-LocalUser -Name "RDP" -Password $securePass -AccountNeverExpires
+              Add-LocalGroupMember -Group "Administrators" -Member "RDP"
+          }
+          
+          echo "RDP_CREDS=User: RDP | Password: $password" >> $env:GITHUB_ENV
+
+      - name: Install Tailscale
+        run: |
+          $tsUrl = "https://pkgs.tailscale.com/stable/tailscale-setup-latest-amd64.msi"
+          Invoke-WebRequest -Uri $tsUrl -OutFile "$env:TEMP\tailscale.msi"
+          Start-Process msiexec.exe -ArgumentList "/i", "$env:TEMP\tailscale.msi", "/quiet", "/norestart" -Wait
+
+      - name: Setup Tailscale
+        run: |
+          & "$env:ProgramFiles\Tailscale\tailscale.exe" up --authkey=${{ secrets.TAILSCALE_AUTH_KEY }} `
+            --hostname=rdp-free-$env:GITHUB_RUN_ID --accept-dns=true
+          
+          $tsIP = & "$env:ProgramFiles\Tailscale\tailscale.exe" ip -4
+          echo "TAILSCALE_IP=$tsIP" >> $env:GITHUB_ENV
+
+      - name: Info Koneksi
+        run: |
+          Write-Host "`n=== RDP SIAP ===" -ForegroundColor Green
+          Write-Host "IP: $env:TAILSCALE_IP"
+          Write-Host "User: RDP"
+          Write-Host "Pass: Hasibuan2001"
+          Write-Host "Spec: 2 vCPU, 7GB RAM (GitHub Free)"
+          Write-Host "================`n"
+
+      - name: Keep Alive
+        run: |
+          while ($true) {
+              Write-Host "[$(Get-Date)] RDP Active..."
+              Start-Sleep -Seconds 300
+          }
